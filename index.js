@@ -44,26 +44,38 @@ client.on("messageCreate", async (message) => {
 
     console.log(`Message in #${message.channel.name} (${message.channel.id})`);
 
-    // Only allow one specific channel
+    // Restrict to one specific channel only
     if (message.channel.id !== ALLOWED_CHANNEL_ID) {
       return;
     }
 
     const attachment = message.attachments.first();
-
-    // Must have an image attachment
     if (!attachment) return;
 
-    if (
-      !attachment.contentType ||
-      !attachment.contentType.startsWith("image/")
-    ) {
+    // More flexible image detection for mobile + desktop uploads
+    const fileName = attachment.name ? attachment.name.toLowerCase() : "";
+    const isImage =
+      (attachment.contentType && attachment.contentType.startsWith("image/")) ||
+      fileName.endsWith(".png") ||
+      fileName.endsWith(".jpg") ||
+      fileName.endsWith(".jpeg") ||
+      fileName.endsWith(".webp") ||
+      fileName.endsWith(".gif") ||
+      fileName.endsWith(".heic") ||
+      fileName.endsWith(".heif");
+
+    if (!isImage) {
+      console.log("⛔ Ignored: attachment is not a supported image");
+      console.log("Attachment name:", attachment.name);
+      console.log("Attachment contentType:", attachment.contentType);
       return;
     }
 
     console.log("✅ Valid image detected in allowed channel");
+    console.log("Attachment name:", attachment.name);
+    console.log("Attachment contentType:", attachment.contentType);
+    console.log("Attachment URL:", attachment.url);
 
-    // Show Discord typing indicator instead of sending "Analyzing..."
     await message.channel.sendTyping();
 
     // Download image from Discord
@@ -74,7 +86,6 @@ client.on("messageCreate", async (message) => {
     const mimeType = attachment.contentType || "image/png";
     const base64Image = Buffer.from(imageResponse.data).toString("base64");
 
-    // Send to OpenAI
     const response = await openai.chat.completions.create({
       model: "gpt-4o-mini",
       messages: [
@@ -84,13 +95,47 @@ client.on("messageCreate", async (message) => {
             {
               type: "text",
               text: `
-You are a professional NQ / MNQ intraday market analyst.
+You are a professional NQ / MNQ futures trader specializing in pre-market NY session bias.
 
-Analyze the uploaded chart and produce a trading bias note in exactly this format:
+Analyze the chart like an experienced trader, not a literal image reader.
+
+Your primary job is to determine whether price is:
+- Bullish
+- Bearish
+- Neutral / Balanced
+
+Use market context first:
+- Position relative to VWAP
+- Rotation around value / fair value
+- Acceptance or rejection of highs or lows
+- Compression / balance before NY open
+- Failed breakouts
+- Session structure
+- Auction-style behavior
+
+Prioritize these levels when visible or reasonably inferable:
+1. VWAP
+2. POC
+3. PDH / PDL
+4. Prior session value high / value low
+5. Asia high / Asia low
+6. London high / London low
+
+Only use session highs/lows like AS.H, AS.L, LO.H, LO.L if they are truly the most relevant levels near price.
+Do not simply list the most visible labels on the chart.
+Think like a trader deciding what levels matter most for the NY open.
+
+Bias guidance:
+- If price is rotating around VWAP / value / fair value, bias should usually be Neutral.
+- If price is accepting above value and holding higher, bias can be Bullish.
+- If price is below value and showing weakness, bias can be Bearish.
+- If the chart looks balanced or two-sided before NY open, prefer Neutral rather than forcing Bullish or Bearish.
+
+Output in EXACT format below and nothing else:
 
 NQ Daily Bias
 
-[Bias sentence]
+[One short bias sentence]
 
 Key levels:
 
@@ -104,21 +149,17 @@ Scenario:
 [sentence 2]
 [sentence 3]
 
-Instructions:
-- The bias sentence should be one short line such as:
-  Bullish coming into NY opening.
-  Bearish coming into NY opening.
-  Neutral coming into NY opening.
-- Select only the 2 to 4 most relevant key levels nearest current price at the time of the screenshot.
-- Key levels must be dynamic. Do not reuse the same levels every time.
-- Prefer session structure and auction/trading levels that are visible on the chart, such as:
-  LO.H, LO.L, AS.H, AS.L, PDH, PDL, ONH, ONL, VWAP, POC, IBH, IBL, prior session high, prior session low.
-- Only use levels that are actually visible or strongly supported by the chart.
-- Do not invent price numbers unless clearly shown.
-- In Scenario, describe the likely path using simple if/then logic based on those nearby levels.
-- Keep scenario language short and practical.
-- Do not add bullets, numbering, markdown, bold text, or extra explanation.
-- Output only the final bias note.
+Rules:
+- Keep the tone concise, trader-focused, and professional.
+- Prefer broad market logic over literal image label-reading.
+- Do not invent exact prices unless clearly visible on the chart.
+- If VWAP, POC, PDH, or fair value are the more trader-relevant levels, prefer those over obvious visible session labels.
+- Scenarios should read like real pre-market planning.
+- Good example style:
+  If price holds above VWAP and accepts above PDH, continuation higher likely.
+  If PDH fails to hold, continuation lower would be expected back to fair value.
+  Watching for reaction at open.
+- Output only the final formatted bias note.
               `.trim(),
             },
             {
@@ -130,7 +171,7 @@ Instructions:
           ],
         },
       ],
-      max_tokens: 400,
+      max_tokens: 350,
     });
 
     const analysis =
